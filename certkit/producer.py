@@ -20,6 +20,7 @@ import numpy as np
 
 from .interval import CZERO, Iv
 from .operators import decode_operator, encode_dense, encode_dense_hermitian, operator_ref
+from .producer_banded import ground_state_banded, lanczos_ground_state
 from .schema import SCHEMA_VERSION, f2h, seal
 
 def _as_encoding(operator: Any) -> dict:
@@ -93,34 +94,20 @@ def _float_apply(enc: dict):
 
 
 def _lanczos_ground_state(apply, n: int, k: int = 120, seed: int = 0, start=None):
-    """Matrix-free Lanczos with full reorthogonalisation.
+    """Matrix-free Lanczos for the lowest eigenpair, run to convergence.
 
     Returns (x, theta_1, theta_2). The second Ritz value is only an estimate of
     lambda_2, which is all the gap parameter ever needs to be -- the checker
     establishes the real separation itself, and a bad estimate costs coverage
     rather than soundness.
+
+    The work is `producer_banded.lanczos_ground_state`: thick restart with a
+    residual test. It replaces a fixed 120 steps that `_ground_state` used to
+    run three times over, restarting from the previous answer -- which lost a
+    vector that had already converged (see that function's docstring).
     """
-    rng = np.random.default_rng(seed)
-    k = min(k, n)
-    q = start if start is not None else rng.standard_normal(n)
-    q = q / np.linalg.norm(q)
-    basis, alphas, betas = [q], [], []
-    for j in range(k):
-        w = apply(basis[-1])
-        a = float(basis[-1] @ w)
-        alphas.append(a)
-        for v in basis:  # full reorthogonalisation: cost is fine, drift is not
-            w -= (v @ w) * v
-        b = float(np.linalg.norm(w))
-        if b < 1e-13 or j == k - 1:
-            break
-        betas.append(b)
-        basis.append(w / b)
-    t = np.diag(alphas) + np.diag(betas, 1) + np.diag(betas, -1)
-    vals, vecs = np.linalg.eigh(t)
-    x = np.array(basis).T @ vecs[:, 0]
-    theta2 = float(vals[1]) if len(vals) > 1 else float(vals[0] + 1.0)
-    return x / np.linalg.norm(x), float(vals[0]), theta2
+    x, theta1, theta2, _, _ = lanczos_ground_state(apply, n, start=start, k=k, seed=seed)
+    return x, theta1, theta2
 
 
 def _tridiagonal_ground_state(diag, off, n: int):
@@ -136,8 +123,9 @@ def _tridiagonal_ground_state(diag, off, n: int):
     residual a few hundred steps of matrix-free Lanczos leaves on an operator
     whose ground state is delocalised over most of n. Returns None (never
     raises) if scipy is unavailable or n == 0, so the caller falls back to
-    the matrix-free Lanczos route -- a producer-side solver choice, so a
-    fallback only ever costs coverage, never soundness.
+    the count-guided banded route (`producer_banded`), which reaches the same
+    precision in plain numpy, only slower -- a producer-side solver choice,
+    so a fallback only ever costs coverage, never soundness.
     """
     if n == 0:
         return None
@@ -171,18 +159,39 @@ def _ground_state(enc: dict):
             x, lam1, lam2 = result
             return x, lam1, lam2, apply
 
-    # A random start has almost no overlap with a localised ground state, so
-    # bias it toward the smallest diagonal entry and then restart from the Ritz
-    # vector. Untrusted heuristics, both of them: a poor estimate here costs
+    # A banded operator -- the only kind `sturm_be` can count past DENSE_LIMIT
+    # -- gets the count-guided solver: lambda_1 and lambda_2 located by the
+    # float Sturm count, the vector by inverse iteration on the band. Also the
+    # tridiagonal route when scipy is missing.
+    banded = _banded_solution(enc)
+    if banded is not None:
+        return banded.x, banded.lam1, banded.lam2, apply
+
+    # No band to factor (a Pauli sum, a wide CSR). A random start has almost
+    # no overlap with a localised ground state, so bias it toward the smallest
+    # diagonal entry. Untrusted heuristics: a poor estimate here costs
     # coverage, because the checker establishes the gap for itself.
     diagonal = np.array([_midpoint(op.row(i).get(i)) for i in range(n)])
     start = np.exp(-((np.arange(n) - int(diagonal.argmin())) ** 2) / 64.0)
     start += 1e-3 * np.random.default_rng(0).standard_normal(n)
 
     x, theta1, theta2 = _lanczos_ground_state(apply, n, start=start)
-    for _ in range(2):
-        x, theta1, theta2 = _lanczos_ground_state(apply, n, start=x)
     return x, theta1, theta2, apply
+
+
+# One slot, matched by identity: `_ground_state` and `_choose_beta` are called
+# back to back on the same encoding, and the banded solve already knows the
+# gap parameter. Holding the last encoding alive is the whole cost.
+_banded_cache: dict = {"enc": None, "result": None}
+
+
+def _banded_solution(enc: dict):
+    """`producer_banded.ground_state_banded(enc)`, or None if `enc` is not a
+    banded CSR. Computed once per encoding object."""
+    if _banded_cache["enc"] is not enc:
+        _banded_cache["enc"] = enc
+        _banded_cache["result"] = ground_state_banded(enc)
+    return _banded_cache["result"]
 
 
 def _midpoint(v) -> float:
@@ -240,13 +249,21 @@ def _choose_beta(enc: dict, lam1: float, lam2: float) -> float:
     itself finds the real separation, and the margin search then picks the point
     inside it whose pivots sit furthest from zero.
 
+    Tridiagonal operators are bisected here; wider bands take the beta that
+    `producer_banded.ground_state_banded` found the same way, many shifts per
+    pass. Anything else falls back to the midpoint of the two estimates.
+
     All of this is producer-side guesswork. A bad choice costs coverage; the
     checker establishes the count for itself either way.
     """
     tri = _tridiagonal_arrays(enc)
     default = 0.5 * (lam1 + lam2)
     if tri is None:
-        return default
+        # Bandwidth 2..MAX_BANDWIDTH: the banded solve has already picked a
+        # beta by the same criterion, from the same float recurrence the
+        # checker's sturm_be sweep runs.
+        banded = _banded_solution(enc)
+        return banded.beta if banded is not None else default
     diag, off = tri
 
     def count(x: float) -> int:

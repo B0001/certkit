@@ -130,11 +130,12 @@ bd prime                # Refresh Beads context
 ## Build & Test
 
 ```bash
-uv run --extra dev pytest tests     # 255 passing, ~48s (re-measure — count drifts upward as beads land)
+uv run --extra dev pytest tests     # 271 passing, ~75s measured without scipy (re-measure — count drifts upward as beads land)
 ```
 
-Use `--extra dev`. An environment missing scipy does not error — `producer._ground_state`
-silently falls back to Lanczos, and `test_ground_state_eigenvector_is_no_longer_the_binding_constraint`
-fails with a wide enclosure that looks like a real soundness regression but is only a
-missing optional dependency. The checker itself has zero dependencies by design
+Use `--extra dev`. An environment missing scipy does not error, and no longer fails a
+test: `producer._ground_state` falls back from LAPACK's tridiagonal solver to the
+count-guided banded solver in `producer_banded` (numpy only, same precision, slower --
+`test_ground_state_eigenvector_is_no_longer_the_binding_constraint` takes longer but
+passes). The checker itself has zero dependencies by design
 (`pyproject.toml`); scipy and numpy are producer- and test-side only.

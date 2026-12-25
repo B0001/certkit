@@ -20,7 +20,8 @@ ALLOWED_INTERNAL = {
     "certkit.interval", "certkit.schema", "certkit.operators",
     "certkit.banded", "certkit.backward_error",
 }
-BANNED_EXTERNAL = {"numpy", "scipy", "certkit.producer", "producer"}
+BANNED_EXTERNAL = {"numpy", "scipy", "certkit.producer", "producer",
+                   "certkit.producer_banded", "producer_banded"}
 
 
 def _imports(path: Path) -> set[str]:

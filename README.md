@@ -375,9 +375,9 @@ a wide-but-sound enclosure. `certkit-8q0`: for a tridiagonal encoding, the
 producer now reaches for LAPACK's tridiagonal eigensolver
 (`scipy.linalg.eigh_tridiagonal`, O(n), no dense materialisation) instead of a
 few hundred Lanczos steps, so the residual — and the certified width — drops
-to machine precision instead of O(1). A general (non-tridiagonal) matrix-free
-operator still goes through Lanczos and can still leave a poorly converged
-vector.)
+to machine precision instead of O(1). A banded operator of bandwidth 2 to
+`MAX_BANDWIDTH` now gets the same treatment from `producer_banded`; see
+"Known limits".)
 
 `test_one_temple_certificate_three_counting_rules` is the composition bet cashed
 in: one Temple certificate, identical in every field but `gap_ref`, verified
@@ -520,8 +520,9 @@ certkit/banded.py     banded LDL^T / Sturm counting          TRUSTED
 certkit/backward_error.py  float sweep + runtime delta       TRUSTED
 certkit/checker.py    re-derivation and verdicts            TRUSTED
 certkit/producer.py   numpy/scipy, Lanczos + LAPACK, emits witnesses  untrusted
+certkit/producer_banded.py  count-guided banded ground state, Lanczos fallback  untrusted
 lean/Certkit/         soundness obligations in Lean 4       9 of 9 proved
-tests/                255 tests: fuzz, backends, composition, counting, adversarial, boundary
+tests/                271 tests: fuzz, backends, composition, counting, adversarial, boundary
 ```
 
 The trust boundary is enforced mechanically, not by comment.
@@ -589,11 +590,32 @@ separate obligation, formalised and proved with zero `sorry` in
   and the certified width on the Schrödinger fixture drops from 1.63 at
   n = 10⁴ to 1.46e-13, and reaches 1.44e-12 at n = 10⁵ (`certkit-8q0`,
   `test_ground_state_eigenvector_is_no_longer_the_binding_constraint`). This
-  is scoped to operators the producer can recognise as tridiagonal from their
-  own encoding: a general matrix-free operator (a wide-band CSR, a Pauli sum
-  too large to materialise) still goes through matrix-free Lanczos and can
-  still leave a poorly converged vector — that remains coverage work, not
-  fixed by this change.
+  was scoped to operators the producer can recognise as tridiagonal from their
+  own encoding.
+- **Banded operators of bandwidth 2 to `MAX_BANDWIDTH` were the next place the
+  producer, not the checker, was the limit; `producer_banded` closes it.**
+  `sturm_be` could already count there, but the producer handed it three
+  passes of 120-step Lanczos and a β taken as the midpoint of two Ritz
+  values: an unconverged vector at large n, or a converged vector with dozens
+  of eigenvalues below β. On 38 banded test operators (pentadiagonal
+  Schrödinger to n = 10⁵, `L²` to n = 2000, 2D strips of bandwidth 8 to 64,
+  24 disordered bands) the checker verified 4, two of them with a width below
+  1e-9. The producer now locates λ₁ and λ₂ by the float Sturm count itself --
+  the recurrence `sweep_banded` audits, run at many shifts per pass -- then
+  runs inverse iteration just below λ₁ and picks β by the same count: all 38
+  verify, with widths of 2e-12 or less, at a producer cost of the order of
+  one check. It needs numpy only, so it is also the tridiagonal route when
+  scipy is absent. `tests/test_producer_banded.py` pins a subset. Measured
+  on one machine, on synthetic families; no banded operator from a real
+  workload was available.
+- **Operators with no band to factor (a Pauli sum too large to materialise, a
+  CSR wider than `MAX_BANDWIDTH`) still go through matrix-free Lanczos**, now
+  run to a residual test with thick restarts instead of a fixed three passes.
+  The old driver restarted from its own converged answer and could lose it (a
+  Ritz value below the true λ₁). On these operators the solver was not what
+  limited the result in any case measured: the Rayleigh ceiling matched the
+  exact energy to 1e-13 on 60 Pauli-sum operators, and the width is the
+  Gershgorin floor's (see the Pauli-sum entry below).
 - `sturm_be` handles any bandwidth up to `MAX_BANDWIDTH` (certkit-4ue), and still
   needs exactly represented entries. A Pauli sum's diagonal is a sum of
   coefficients, so there is no single matrix the float recurrence would be

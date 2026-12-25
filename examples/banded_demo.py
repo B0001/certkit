@@ -119,9 +119,10 @@ def main() -> None:
         "width stays at machine precision out to n = 100000 instead of blowing up\n"
         "past n ~ 1e4 -- counting was already not the binding constraint here, and\n"
         "now neither is the eigenvector, for operators the producer can recognise\n"
-        "as tridiagonal. A general (non-tridiagonal) matrix-free operator still\n"
-        "goes through Lanczos and can still leave a poorly converged vector, which\n"
-        "still shows up as a wide interval rather than a wrong one.\n"
+        "as tridiagonal. Wider bands, up to MAX_BANDWIDTH, get a count-guided\n"
+        "solver of their own (producer_banded). An operator with no band to factor\n"
+        "still goes through Lanczos, and a poorly converged vector there still\n"
+        "shows up as a wide interval rather than a wrong one.\n"
     )
 
     # Who is actually right at n = 400?

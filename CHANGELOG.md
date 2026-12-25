@@ -2,6 +2,36 @@
 
 ## Unreleased
 
+### The producer reaches banded operators past bandwidth 1
+
+Producer-side only. No trusted module, rule or certificate field changed, and
+every certificate the old producer emitted still checks the same way.
+
+`sturm_be` has counted eigenvalues of banded operators up to `MAX_BANDWIDTH`
+since `certkit-4ue`, but the producer could rarely hand it a certificate
+there. Outside the dense and tridiagonal cases `_ground_state` ran three
+passes of 120-step Lanczos and `_choose_beta` returned the midpoint of two
+Ritz values. Measured on 38 banded operators through the real checker: 4
+verified, 2 of them with a width below 1e-9. Three causes: β above dozens of
+eigenvalues (all 24 disordered bands, with a converged vector); a restart from
+a converged vector that turned it into noise; and no convergence test.
+
+- New untrusted module `certkit/producer_banded.py`. For a CSR operator of
+  bandwidth up to `MAX_BANDWIDTH` it brackets λ₁ and λ₂ by the float banded
+  LDLᵀ count at many shifts per pass, runs inverse iteration just below λ₁,
+  and picks β by count. All 38 operators verify, widths 2e-12 or less.
+- `_ground_state` routes banded operators there, after the dense and LAPACK
+  tridiagonal routes. `_choose_beta` returns its β for bandwidth above 1.
+- The Lanczos fallback (Pauli sums, wide CSR) runs once, to a residual test,
+  with thick restarts. `_lanczos_ground_state` keeps its signature.
+- The tridiagonal route no longer needs scipy to be tight: without it the
+  fallback is the banded solver, not Lanczos.
+- `tests/test_producer_banded.py`: 16 tests. `tests/test_trust_boundary.py`
+  also bans the new module from the trusted side.
+
+Not changed: Pauli sums past `DENSE_LIMIT` still have only the Gershgorin
+route, and a degenerate ground state still abstains.
+
 ### A VERIFIED names its claim kind, operator and pencil, and callers can require them
 
 `check()` and `certkit check` verified any true claim, and nothing bound the
