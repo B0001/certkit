@@ -32,6 +32,13 @@ a converged vector that turned it into noise; and no convergence test.
 Not changed: Pauli sums past `DENSE_LIMIT` still have only the Gershgorin
 route, and a degenerate ground state still abstains.
 
+### CI checks the bare checker on Python 3.13 and 3.14
+
+The conformance job ran on 3.9 and 3.13. GitHub's `ubuntu-latest` image no
+longer offers 3.9, so the 3.9 job failed at `actions/setup-python` before any
+certkit code ran. The matrix is now 3.13 and 3.14. `requires-python` still
+says `>=3.9`; that floor is no longer exercised in CI.
+
 ### A VERIFIED names its claim kind, operator and pencil, and callers can require them
 
 `check()` and `certkit check` verified any true claim, and nothing bound the

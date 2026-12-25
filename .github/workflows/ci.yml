@@ -26,10 +26,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The floor and the ceiling of requires-python. The floor is the claim
-        # that matters: a consumer must be able to check a certificate on a
-        # bare interpreter without matching this repo's environment.
-        python-version: ["3.9", "3.13"]
+        # A consumer must be able to check a certificate on a bare interpreter
+        # without matching this repo's environment. This used to run on 3.9,
+        # the floor of requires-python, and 3.13. GitHub's ubuntu-latest image
+        # (26.04) no longer offers 3.9, so that job failed at setup before any
+        # certkit code ran. The matrix is now 3.13 and 3.14, which leaves the
+        # 3.9 floor that pyproject.toml still declares untested here.
+        python-version: ["3.13", "3.14"]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v6
