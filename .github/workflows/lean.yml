@@ -1,9 +1,10 @@
-# Checks the draft proof on this branch only.
+# Checks the sweep proof. Runs on main, and on the two branches that carry the
+# proof before it is merged.
 name: Lean check
 
 on:
   push:
-    branches: [lean-sweep-end-to-end]
+    branches: [main, lean-sweep-end-to-end, solver-and-sweep-proof]
 
 permissions:
   contents: read
