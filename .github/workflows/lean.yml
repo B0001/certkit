@@ -1,0 +1,32 @@
+# Checks the draft proof on this branch only.
+name: Lean check
+
+on:
+  push:
+    branches: [lean-sweep-end-to-end]
+
+permissions:
+  contents: read
+
+jobs:
+  sweep:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      # Installs the toolchain in lean/lean-toolchain, downloads prebuilt
+      # mathlib, then builds the draft and the two files it imports.
+      - uses: leanprover/lean-action@v1.8.0
+        with:
+          lake-package-directory: lean
+          use-mathlib-cache: "true"
+          auto-config: "false"
+          build: "true"
+          build-args: "Certkit.SweepEndToEnd"
+      # `lake build` passes a proof with a hole in it, with only a warning.
+      - name: No hole in the final theorem
+        working-directory: lean
+        run: |
+          lake env lean Certkit/SweepEndToEnd.lean | tee result.txt
+          grep -q "depends on axioms" result.txt
+          ! grep -q "sorryAx" result.txt
